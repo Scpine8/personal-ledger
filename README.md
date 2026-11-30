@@ -9,7 +9,7 @@ A local page at `/` opens Plaid Link and lists connected accounts. The contract 
 ```
   any client (curl, script, future UI)
                  |
-                 |  X-API-Key
+                 |  X-API-Key (15-minute session)
                  v
           ┌──────────────┐
           │  HTTP /v1    │  connect · sync · query · webhooks
@@ -68,10 +68,11 @@ Indexed for the queries this API actually runs: `(account_id, posted_on)`, `post
 
 ## HTTP API
 
-All `/v1` routes require `X-API-Key`. `/health` does not.
+`/health` and `POST /v1/session` are open. `POST /v1/webhooks/plaid` uses `X-Webhook-Secret` and only syncs while the database is unlocked. Every other `/v1` route requires `X-API-Key` (a session token from `POST /v1/session`). That login also enables the `ledger_reader` Postgres role for 15 minutes. A static API key is not accepted.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| `POST` | `/v1/session` | Exchange a current authenticator code for a 15-minute `api_key` |
 | `POST` | `/v1/link/token` | Create a Plaid Link token for any client |
 | `POST` | `/v1/items` | Exchange `public_token` (omit in mock mode) and run an initial sync |
 | `GET` | `/v1/items` | List linked institutions |
@@ -94,19 +95,39 @@ make setup
 make serve
 ```
 
-`make setup` copies `.env.example` to `.env` when that file is missing, then installs dependencies. Put Plaid keys and the Neon `DATABASE_URL` in `.env`. The server listens on **8787**. Open `http://127.0.0.1:8787`, save the API key from `.env`, and use **Connect institution**.
+`make setup` copies `.env.example` to `.env` when that file is missing, then installs dependencies. Put Plaid keys, `LEDGER_OWNER_DATABASE_URL` (the Neon owner URL), and a generated `LEDGER_FACTOR_KEY` in `.env`. One-time setup:
 
-`make publish-db` creates any missing tables on `DATABASE_URL`. It does not change columns that already exist. `make publish-ui` restarts the local server so route changes are served. Page edits in `src/ledger/ui/index.html` are read on the next request. `make` lists the financial queries (`net-worth`, `accounts`, `recent`, and others).
+```bash
+uv run ledger enroll-totp
+uv run ledger init-reader-role
+```
+
+Scan the printed `otpauth://` URI. `init-reader-role` creates `ledger_reader` with `NOLOGIN`. A valid authenticator code enables that role for 15 minutes; when the window ends the role cannot log in. Ledger queries (HTTP and `make`) use only `ledger_reader`, never the owner URL.
+
+The server listens on **8787**. Open `http://127.0.0.1:8787`, enter the 6-digit code, and use **Connect institution**. The page does not load accounts until that code is accepted.
+
+`make publish-db` creates any missing tables via the owner URL. `make` financial queries need a live unlock:
+
+```bash
+CODE=123456 make net-worth
+```
+
+Or unlock in the UI first, then run `make net-worth` without `CODE`. A Neon project owner can still open the console with the owner URL; this design stops standing reader passwords and locked-out direct SQL.
 
 Mock mode (empty Plaid keys) attaches the sample institution from that button, or from:
 
 ```bash
 curl -s http://127.0.0.1:8787/health
+TOKEN=$(curl -s -X POST http://127.0.0.1:8787/v1/session \
+  -H "Content-Type: application/json" -d '{"code":"123456"}' \
+  | python -c 'import json,sys; print(json.load(sys.stdin)["api_key"])')
 curl -s -X POST http://127.0.0.1:8787/v1/items \
-  -H "X-API-Key: dev-local-key" -H "Content-Type: application/json" -d '{}'
-curl -s http://127.0.0.1:8787/v1/summary -H "X-API-Key: dev-local-key"
-curl -s "http://127.0.0.1:8787/v1/transactions?q=uber" -H "X-API-Key: dev-local-key"
+  -H "X-API-Key: $TOKEN" -H "Content-Type: application/json" -d '{}'
+curl -s http://127.0.0.1:8787/v1/summary -H "X-API-Key: $TOKEN"
+curl -s "http://127.0.0.1:8787/v1/transactions?q=uber" -H "X-API-Key: $TOKEN"
 ```
+
+Replace `123456` with the current authenticator code. The token stops working after 15 minutes.
 
 With Plaid credentials in `.env`, **Connect institution** opens Link, exchanges the `public_token`, and runs the first sync. Later reads come from the database. Sandbox sign-in on the page is First Platypus Bank, `user_good` / `pass_good`.
 

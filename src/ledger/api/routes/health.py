@@ -9,7 +9,7 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health", response_model=HealthOut)
 def health(settings: Settings = Depends(get_settings)) -> HealthOut:
-    _require_postgres(settings.database_url)
+    _require_postgres(settings.owner_database_url)
     return HealthOut(
         status="ok",
         provider=settings.provider_mode,

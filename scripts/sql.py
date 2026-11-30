@@ -1,7 +1,8 @@
-"""Run one read-only SQL statement against DATABASE_URL and print the rows.
+"""Run one read-only SQL statement as ledger_reader and print the rows.
 
-Refuses writes. Strips connection strings from errors so a failure does not
-print the database URL.
+Requires an unlocked database: set CODE to a current authenticator code, or unlock
+via the UI / POST /v1/session first. Refuses writes. Strips connection strings from
+errors so a failure does not print credentials.
 """
 
 from __future__ import annotations
@@ -13,7 +14,16 @@ import sys
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from ledger.db.engine import get_engine
+from ledger.config import get_settings
+from ledger.db.engine import get_reader_engine, init_db, reset_engine, session_scope
+from ledger.services.auth import (
+    AuthenticatorNotEnrolled,
+    FactorKeyMissing,
+    InvalidCode,
+    accept_code,
+    issue_session,
+)
+from ledger.services.db_lock import DatabaseLocked, ReaderRoleError, activate_reader_from_sessions
 
 _URL = re.compile(r"postgres(?:ql)?(?:\+\w+)?://\S+", re.IGNORECASE)
 _MAX_ROWS = 200
@@ -65,15 +75,43 @@ def _cell(value: object) -> str:
     return text_value
 
 
+def _unlock() -> None:
+    get_settings.cache_clear()
+    reset_engine()
+    init_db()
+    code = os.environ.get("CODE", "").strip()
+    with session_scope() as db:
+        if code:
+            accept_code(db, code)
+            issue_session(db)
+            return
+        if activate_reader_from_sessions(db):
+            return
+    raise DatabaseLocked(
+        "Database is locked. Unlock with CODE=123456 make <target> "
+        "(use the current authenticator code)."
+    )
+
+
 def main() -> int:
     try:
         binds, raw = _parse_args(sys.argv[1:])
         statement = _assert_read_only(raw)
-        engine = get_engine()
+        _unlock()
+        engine = get_reader_engine()
         with engine.connect() as connection:
             result = connection.execute(text(statement), binds)
             columns = list(result.keys())
             rows = result.fetchmany(_MAX_ROWS + 1)
+    except (
+        InvalidCode,
+        AuthenticatorNotEnrolled,
+        FactorKeyMissing,
+        ReaderRoleError,
+        DatabaseLocked,
+    ) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     except SQLAlchemyError as exc:
         print(_safe(str(exc.__cause__ or exc)), file=sys.stderr)
         return 1

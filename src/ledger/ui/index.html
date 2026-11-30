@@ -46,6 +46,8 @@
       color: var(--muted);
       font-size: 0.85rem;
     }
+    #session-form[hidden],
+    #workspace[hidden] { display: none !important; }
     form, table {
       background: var(--card);
       border: 1px solid var(--line);
@@ -67,6 +69,7 @@
       border-radius: 8px;
       font: inherit;
     }
+    #auth-code { min-width: 8rem; letter-spacing: 0.18em; }
     button {
       font: inherit;
       border: 0;
@@ -170,21 +173,23 @@
       <p id="provider" class="badge">Checking server…</p>
     </header>
 
-    <form id="key-form">
+    <form id="session-form">
       <div>
-        <label for="api-key">API key</label>
-        <input id="api-key" name="api-key" type="password" autocomplete="off" required>
+        <label for="auth-code">Authenticator code</label>
+        <input id="auth-code" name="code" inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="6" pattern="[0-9]{6}" required>
       </div>
-      <button type="submit">Save key</button>
+      <button type="submit">Unlock</button>
     </form>
     <p id="status" role="status"></p>
 
-    <div class="toolbar">
-      <button id="connect" type="button">Connect institution</button>
-      <p id="hint"></p>
-    </div>
+    <div id="workspace" hidden>
+      <div class="toolbar">
+        <button id="connect" type="button">Connect institution</button>
+        <p id="hint"></p>
+      </div>
 
-    <div id="accounts" class="accounts"></div>
+      <div id="accounts" class="accounts"></div>
+    </div>
   </main>
   <div id="confirm-modal" class="modal-backdrop" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
@@ -199,8 +204,9 @@
 
   <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
   <script>
-    const keyForm = document.querySelector("#key-form");
-    const keyInput = document.querySelector("#api-key");
+    const sessionForm = document.querySelector("#session-form");
+    const codeInput = document.querySelector("#auth-code");
+    const workspace = document.querySelector("#workspace");
     const statusEl = document.querySelector("#status");
     const providerEl = document.querySelector("#provider");
     const hintEl = document.querySelector("#hint");
@@ -213,6 +219,7 @@
     const confirmCancel = document.querySelector("#confirm-cancel");
 
     const KEY = "ledger.apiKey";
+    const EXPIRES = "ledger.sessionExpires";
     const USER = "ledger.clientUserId";
     const LINK_TOKEN = "ledger.linkToken";
     const LINK_INTENT = "ledger.linkIntent";
@@ -273,6 +280,28 @@
       return date.toLocaleString();
     }
 
+    function sessionLive() {
+      const key = sessionStorage.getItem(KEY);
+      const expires = Date.parse(sessionStorage.getItem(EXPIRES) || "");
+      return Boolean(key) && Number.isFinite(expires) && expires > Date.now();
+    }
+
+    function endSession() {
+      sessionStorage.removeItem(KEY);
+      sessionStorage.removeItem(EXPIRES);
+      workspace.hidden = true;
+      sessionForm.hidden = false;
+      accounts = [];
+      accountsEl.replaceChildren();
+    }
+
+    function beginSession(token, expiresAt) {
+      sessionStorage.setItem(KEY, token);
+      sessionStorage.setItem(EXPIRES, expiresAt);
+      sessionForm.hidden = true;
+      workspace.hidden = false;
+    }
+
     function clientUserId() {
       let id = sessionStorage.getItem(USER);
       if (!id) {
@@ -303,6 +332,10 @@
         } catch (_err) {
           body = { detail: text };
         }
+      }
+      if (response.status === 401) {
+        endSession();
+        throw new Error("The login expired. Enter a new authenticator code.");
       }
       if (!response.ok) {
         const detail = body && body.detail ? body.detail : response.statusText;
@@ -667,8 +700,9 @@
       const receivedRedirectUri = oauthReturnUri();
       if (!receivedRedirectUri) return false;
       const linkToken = sessionStorage.getItem(LINK_TOKEN);
-      if (!sessionStorage.getItem(KEY)) {
-        setStatus("Save the API key, then start the bank connection again.", true);
+      if (!sessionLive()) {
+        endSession();
+        setStatus("Enter a new authenticator code, then start the bank connection again.", true);
         return true;
       }
       if (!linkToken || !window.Plaid) {
@@ -690,9 +724,10 @@
     }
 
     async function connect() {
-      if (!sessionStorage.getItem(KEY)) {
-        setStatus("Save the API key from your .env file first.");
-        keyInput.focus();
+      if (!sessionLive()) {
+        endSession();
+        setStatus("Enter the authenticator code first.");
+        codeInput.focus();
         return;
       }
       connectBtn.disabled = true;
@@ -722,13 +757,26 @@
       }
     }
 
-    keyForm.addEventListener("submit", async (event) => {
+    sessionForm.addEventListener("submit", async (event) => {
       event.preventDefault();
-      sessionStorage.setItem(KEY, keyInput.value.trim());
-      setStatus("Loading accounts…");
+      setStatus("Checking the code…");
       try {
+        const response = await fetch("/v1/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: codeInput.value.trim() }),
+        });
+        const text = await response.text();
+        let body = null;
+        if (text) body = JSON.parse(text);
+        if (!response.ok) {
+          const detail = body && body.detail ? body.detail : "The code was not accepted.";
+          throw new Error(typeof detail === "string" ? detail : "The code was not accepted.");
+        }
+        codeInput.value = "";
+        beginSession(body.api_key, body.expires_at);
         await refresh();
-        setStatus("Key saved in this browser tab.");
+        setStatus("Unlocked for 15 minutes.");
       } catch (err) {
         setStatus(err.message, true);
       }
@@ -744,27 +792,31 @@
       document.querySelectorAll(".menu-list").forEach((menu) => { menu.hidden = true; });
     }, true);
 
-    const saved = sessionStorage.getItem(KEY);
-    if (saved) keyInput.value = saved;
-
-    fetch("/health")
-      .then((response) => response.json())
-      .then((health) => {
+    async function start() {
+      try {
+        const response = await fetch("/health");
+        const health = await response.json();
         providerName = health.provider || "unknown";
         providerEl.textContent = providerName === "plaid" ? "Plaid" : "Sample data";
         hintEl.textContent = providerName === "plaid"
           ? "In Link, continue without a phone number, then search First Platypus Bank. Username user_good, password pass_good. Code, if asked: 1234."
           : "Plaid keys are empty, so Connect attaches the built-in sample institution.";
-        if (await resumeOAuth()) return;
-        if (saved) {
-          return refresh().then(() => setStatus(""));
+        if (!sessionLive()) {
+          endSession();
+          setStatus("Enter the code from your authenticator app.");
+          return;
         }
-        setStatus("Save the API key from your .env file, then connect an institution.");
-      })
-      .catch(() => {
+        beginSession(sessionStorage.getItem(KEY), sessionStorage.getItem(EXPIRES));
+        if (await resumeOAuth()) return;
+        await refresh();
+        setStatus("");
+      } catch (_err) {
         providerEl.textContent = "Offline";
-        setStatus("The ledger server did not respond.");
-      });
+        setStatus("The ledger server did not respond.", true);
+      }
+    }
+
+    start();
   </script>
 </body>
 </html>

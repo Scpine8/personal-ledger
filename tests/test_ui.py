@@ -20,6 +20,13 @@ def test_home_page_is_the_connect_ui(api):
     assert "Recent transactions" not in body
     assert "/v1/transactions" not in body
     assert "test-key" not in body
+    assert "Authenticator code" in body
+    assert 'id="workspace" hidden' in body
+    assert 'id="session-form"' in body
+    assert "/v1/session" in body
+    assert "ledger.sessionExpires" in body
     assert "/v1/link/token" in body
     assert "/v1/accounts" in body
     assert "/v1/items/" in body
+    assert "Save the API key" not in body
+    assert "dev-local-key" not in body

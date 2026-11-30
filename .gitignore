@@ -14,3 +14,4 @@ build/
 .vercel/
 logs/
 .DS_Store
+ledger-totp-qr.png

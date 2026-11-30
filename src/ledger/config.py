@@ -11,13 +11,25 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    api_key: str = Field(
-        default="dev-local-key",
-        validation_alias=AliasChoices("API_KEY", "LEDGER_API_KEY"),
-    )
-    database_url: str = Field(
+    factor_key: str = Field(
         default="",
-        validation_alias=AliasChoices("DATABASE_URL", "LEDGER_DATABASE_URL"),
+        validation_alias=AliasChoices("LEDGER_FACTOR_KEY", "FACTOR_KEY"),
+    )
+    session_ttl_seconds: int = Field(
+        default=900,
+        validation_alias=AliasChoices("LEDGER_SESSION_TTL_SECONDS", "SESSION_TTL_SECONDS"),
+    )
+    owner_database_url: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "LEDGER_OWNER_DATABASE_URL",
+            "DATABASE_URL",
+            "LEDGER_DATABASE_URL",
+        ),
+    )
+    reader_role: str = Field(
+        default="ledger_reader",
+        validation_alias=AliasChoices("LEDGER_READER_ROLE", "READER_ROLE"),
     )
     plaid_client_id: str = Field(
         default="",

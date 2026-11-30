@@ -2,6 +2,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Date,
     DateTime,
@@ -251,3 +252,27 @@ class InvestmentTransaction(Base):
 
     account: Mapped[Account] = relationship(back_populates="investment_transactions")
     security: Mapped[Security | None] = relationship(back_populates="investment_transactions")
+
+
+class TotpFactor(Base):
+    """Single authenticator shared secret. The plaintext secret is never stored."""
+
+    __tablename__ = "totp_factor"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    secret_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    last_accepted_step: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class AuthSession(Base):
+    """A query token. Only the hash is stored, and it stops working at expires_at."""
+
+    __tablename__ = "sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    reader_password_encrypted: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

@@ -1,5 +1,6 @@
 # Personal ledger commands. Run `make` to list them.
-# Queries use DATABASE_URL from .env and never print that URL.
+# Financial queries need an unlocked DB: CODE=123456 make net-worth
+# (or unlock first via the UI / POST /v1/session). Never prints connection URLs.
 
 UV ?= uv
 UV_INDEX ?= https://pypi.org/simple
@@ -60,7 +61,7 @@ institutions: ## Linked institutions, status, and last sync
 accounts: ## Accounts with current and available balances
 	@$(SQL) "SELECT i.institution_name AS institution, a.name, a.mask, a.type, a.subtype, round(a.current_balance, 2) AS current_balance, round(a.available_balance, 2) AS available_balance FROM accounts a JOIN items i ON i.id = a.item_id WHERE a.status = 'open' ORDER BY i.institution_name, a.type, a.name"
 
-net-worth: ## Cash, investments, liabilities, and net worth
+net-worth: ## Cash, investments, liabilities, and net worth (needs CODE= or a live unlock)
 	@$(SQL) "WITH holding_accounts AS (SELECT h.account_id, COALESCE(SUM(h.institution_value), 0) AS holding_value FROM holdings h JOIN accounts a ON a.id = h.account_id AND a.status = 'open' GROUP BY h.account_id), rolled AS (SELECT COALESCE(SUM(a.current_balance) FILTER (WHERE a.type NOT IN ('credit', 'loan', 'investment', 'brokerage')), 0) AS cash, COALESCE(SUM(a.current_balance) FILTER (WHERE a.type IN ('credit', 'loan')), 0) AS liabilities, COALESCE((SELECT SUM(holding_value) FROM holding_accounts), 0) + COALESCE(SUM(a.current_balance) FILTER (WHERE a.type IN ('investment', 'brokerage') AND a.id NOT IN (SELECT account_id FROM holding_accounts)), 0) AS investments FROM accounts a WHERE a.status = 'open') SELECT round(cash, 2) AS cash, round(investments, 2) AS investments, round(liabilities, 2) AS liabilities, round(cash + investments - liabilities, 2) AS net_worth FROM rolled"
 
 holdings: ## Positions, market value, cost basis, and unrealized gain

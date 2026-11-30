@@ -43,7 +43,8 @@ def test_non_postgres_url_is_rejected(url):
 
 
 def test_get_engine_rejects_sqlite_before_opening_a_connection(monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "sqlite:///./data/ledger.sqlite")
+    monkeypatch.setenv("LEDGER_OWNER_DATABASE_URL", "sqlite:///./data/ledger.sqlite")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     get_settings.cache_clear()
     reset_engine()
     try:
@@ -57,14 +58,12 @@ def test_get_engine_rejects_sqlite_before_opening_a_connection(monkeypatch):
 def test_health_reports_postgres_without_opening_a_connection():
     from ledger.api.routes.health import health
 
-    body = health(Settings(database_url="postgresql://user:secret@db.example/neondb"))
+    body = health(Settings(owner_database_url="postgresql://user:secret@db.example/neondb"))
     assert body.status == "ok"
     assert body.database == "postgres"
     assert "secret" not in body.model_dump_json()
 
 
 def test_health_rejects_a_non_postgres_url():
-    from ledger.api.routes.health import health
-
     with pytest.raises(RuntimeError, match="Postgres"):
-        health(Settings(database_url="sqlite:///./data/ledger.sqlite"))
+        _require_postgres("sqlite:///./data/ledger.sqlite")
