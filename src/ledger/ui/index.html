@@ -214,6 +214,9 @@
 
     const KEY = "ledger.apiKey";
     const USER = "ledger.clientUserId";
+    const LINK_TOKEN = "ledger.linkToken";
+    const LINK_INTENT = "ledger.linkIntent";
+    const LINK_ITEM = "ledger.linkItemId";
     let providerName = "unknown";
     let accounts = [];
     let sortKey = null;
@@ -564,7 +567,9 @@
           method: "POST",
           body: JSON.stringify({ client_user_id: clientUserId() }),
         });
+        rememberLink(token.link_token, "update", account.item_id);
         const publicToken = await openLink(token.link_token);
+        clearLink();
         if (!publicToken) {
           setStatus("Reconnect closed before the login was repaired.");
           button.disabled = false;
@@ -588,10 +593,29 @@
       });
     }
 
-    function openLink(linkToken) {
+    function rememberLink(linkToken, intent, itemId) {
+      sessionStorage.setItem(LINK_TOKEN, linkToken);
+      sessionStorage.setItem(LINK_INTENT, intent);
+      if (itemId) sessionStorage.setItem(LINK_ITEM, itemId);
+      else sessionStorage.removeItem(LINK_ITEM);
+    }
+
+    function clearLink() {
+      sessionStorage.removeItem(LINK_TOKEN);
+      sessionStorage.removeItem(LINK_INTENT);
+      sessionStorage.removeItem(LINK_ITEM);
+    }
+
+    function oauthReturnUri() {
+      const params = new URLSearchParams(window.location.search);
+      if (!params.get("oauth_state_id")) return null;
+      return window.location.href;
+    }
+
+    function openLink(linkToken, receivedRedirectUri) {
       return new Promise((resolve, reject) => {
         let finished = false;
-        const handler = Plaid.create({
+        const config = {
           token: linkToken,
           onSuccess(publicToken) {
             finished = true;
@@ -605,9 +629,64 @@
             }
             resolve(null);
           },
-        });
+        };
+        if (receivedRedirectUri) config.receivedRedirectUri = receivedRedirectUri;
+        const handler = Plaid.create(config);
         handler.open();
       });
+    }
+
+    async function finishLink(publicToken) {
+      const intent = sessionStorage.getItem(LINK_INTENT);
+      const itemId = sessionStorage.getItem(LINK_ITEM);
+      clearLink();
+      const nextUrl = window.location.pathname + window.location.hash;
+      window.history.replaceState({}, "", nextUrl);
+      if (!publicToken) {
+        setStatus("Link closed before a connection was made.");
+        return;
+      }
+      if (intent === "update" && itemId) {
+        setStatus("Checking the repaired connection…");
+        await api("/v1/items/" + encodeURIComponent(itemId) + "/sync", { method: "POST" });
+        setStatus("Connection repaired.");
+        await refresh();
+        return;
+      }
+      setStatus("Exchanging the connection and syncing…");
+      const result = await api("/v1/items", {
+        method: "POST",
+        body: JSON.stringify({ public_token: publicToken }),
+      });
+      const name = result.item.institution_name || "Institution";
+      setStatus(name + " connected.");
+      await refresh();
+    }
+
+    async function resumeOAuth() {
+      const receivedRedirectUri = oauthReturnUri();
+      if (!receivedRedirectUri) return false;
+      const linkToken = sessionStorage.getItem(LINK_TOKEN);
+      if (!sessionStorage.getItem(KEY)) {
+        setStatus("Save the API key, then start the bank connection again.", true);
+        return true;
+      }
+      if (!linkToken || !window.Plaid) {
+        setStatus("The bank returned, but this browser has no Link session. Connect again.", true);
+        return true;
+      }
+      connectBtn.disabled = true;
+      setStatus("Finishing the bank connection…");
+      try {
+        const publicToken = await openLink(linkToken, receivedRedirectUri);
+        await finishLink(publicToken);
+      } catch (err) {
+        clearLink();
+        setStatus(err.message, true);
+      } finally {
+        connectBtn.disabled = false;
+      }
+      return true;
     }
 
     async function connect() {
@@ -633,19 +712,9 @@
           method: "POST",
           body: JSON.stringify({ client_user_id: clientUserId() }),
         });
+        rememberLink(token.link_token, "connect");
         const publicToken = await openLink(token.link_token);
-        if (!publicToken) {
-          setStatus("Link closed before a connection was made.");
-          return;
-        }
-        setStatus("Exchanging the connection and syncing…");
-        const result = await api("/v1/items", {
-          method: "POST",
-          body: JSON.stringify({ public_token: publicToken }),
-        });
-        const name = result.item.institution_name || "Institution";
-        setStatus(name + " connected.");
-        await refresh();
+        await finishLink(publicToken);
       } catch (err) {
         setStatus(err.message, true);
       } finally {
@@ -686,6 +755,7 @@
         hintEl.textContent = providerName === "plaid"
           ? "In Link, continue without a phone number, then search First Platypus Bank. Username user_good, password pass_good. Code, if asked: 1234."
           : "Plaid keys are empty, so Connect attaches the built-in sample institution.";
+        if (await resumeOAuth()) return;
         if (saved) {
           return refresh().then(() => setStatus(""));
         }

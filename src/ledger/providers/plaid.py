@@ -105,7 +105,12 @@ class PlaidProvider:
             # Update mode repairs this item. Plaid keeps the same access token.
             fields["access_token"] = access_token
         else:
-            fields["products"] = [Products("transactions"), Products("investments")]
+            # Transactions is required so depository banks stay in Link.
+            # Investments is optional: brokerages still return holdings, and
+            # banks that do not offer investments (for example Bank of America)
+            # are no longer hidden.
+            fields["products"] = [Products("transactions")]
+            fields["optional_products"] = [Products("investments")]
         request = LinkTokenCreateRequest(**fields)
         if self._settings.plaid_redirect_uri:
             request.redirect_uri = self._settings.plaid_redirect_uri
