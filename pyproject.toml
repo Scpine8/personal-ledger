@@ -42,3 +42,9 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]
+
+# Keep the lockfile on public PyPI so Vercel can install without Intuit Artifactory.
+[[tool.uv.index]]
+url = "https://pypi.org/simple"
+default = true
+
