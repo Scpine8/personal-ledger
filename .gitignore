@@ -12,7 +12,5 @@ build/
 .env.local
 .env*.local
 .vercel/
-data/*.sqlite
-data/*.sqlite-*
 logs/
 .DS_Store

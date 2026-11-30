@@ -1,6 +1,6 @@
 # Personal Ledger
 
-A personal finance service. It connects bank and brokerage accounts through [Plaid](https://plaid.com), stores balances, transactions, and investments in a local SQL database, and exposes a query API any client can call.
+A personal finance service. It connects bank and brokerage accounts through [Plaid](https://plaid.com), stores balances, transactions, and investments in Postgres, and exposes a query API any client can call.
 
 A local page at `/` opens Plaid Link and lists connected accounts. The contract for other clients is still JSON over HTTP. FastAPI’s `/docs` inspects that contract.
 
@@ -22,8 +22,8 @@ A local page at `/` opens Plaid Link and lists connected accounts. The contract 
         ┌────────┴─────────┐
         v                  v
  ┌─────────────┐    ┌─────────────┐
- │  provider   │    │  SQLite WAL │
- │ plaid|mock  │    │  (or Postgres)
+ │  provider   │    │  Postgres   │
+ │ plaid|mock  │    │    Neon     │
  └─────────────┘    └─────────────┘
 ```
 
@@ -34,15 +34,13 @@ Layers:
 | `api/` | HTTP only. Auth, status codes, JSON shapes. |
 | `services/` | Connect, incremental sync, filtered queries, net-worth summary. |
 | `providers/` | Talk to Plaid (or a deterministic mock). Normalized DTOs, no SQL. |
-| `db/` | SQLAlchemy models, WAL SQLite, indexes for date/account/merchant lookups. |
+| `db/` | SQLAlchemy models on Postgres, indexes for date/account/merchant lookups. |
 
 Internal IDs are UUIDs. Plaid IDs are stored as `provider_*` columns so a second source could be added without rewriting the query API. Access tokens never appear in responses.
 
-### Why SQLite
+### Postgres
 
-Personal-scale data (tens of thousands of transactions, a handful of institutions) is well inside SQLite’s comfort zone. It is persistent, zero-ops, and free. WAL mode plus covering indexes keep range queries and merchant search fast.
-
-Point `DATABASE_URL` at Postgres later if you want a hosted engine; the schema is ordinary SQL.
+`DATABASE_URL` is a Postgres connection string. Local and deployed runs use the Neon database. The server refuses to start on any other engine. Indexes cover the date, account, and merchant lookups the query API runs.
 
 ### Plaid products
 
@@ -96,7 +94,7 @@ make setup
 make serve
 ```
 
-`make setup` copies `.env.example` to `.env` when that file is missing, then installs dependencies. Put Plaid keys and, for the shared database, a Neon `DATABASE_URL` in `.env`. The server listens on **8787**. Open `http://127.0.0.1:8787`, save the API key from `.env`, and use **Connect institution**.
+`make setup` copies `.env.example` to `.env` when that file is missing, then installs dependencies. Put Plaid keys and the Neon `DATABASE_URL` in `.env`. The server listens on **8787**. Open `http://127.0.0.1:8787`, save the API key from `.env`, and use **Connect institution**.
 
 `make publish-db` creates any missing tables on `DATABASE_URL`. It does not change columns that already exist. `make publish-ui` restarts the local server so route changes are served. Page edits in `src/ledger/ui/index.html` are read on the next request. `make` lists the financial queries (`net-worth`, `accounts`, `recent`, and others).
 
@@ -116,5 +114,7 @@ With Plaid credentials in `.env`, **Connect institution** opens Link, exchanges 
 
 ```bash
 uv sync --extra dev
-uv run pytest
+TEST_DATABASE_URL=postgresql://USER:PASSWORD@localhost:5432/ledger_test uv run pytest
 ```
+
+`TEST_DATABASE_URL` must be a Postgres database that is not the live Neon database. The suite creates tables there and truncates them when it finishes. Without that variable, tests that talk to the database fail before opening a connection.

@@ -11,7 +11,7 @@ SQL := $(PY) scripts/sql.py
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup serve stop restart publish-db publish-ui publish test copy-sqlite \
+.PHONY: help setup serve stop restart publish-db publish-ui publish test \
 	institutions accounts net-worth holdings spending monthly recent activity tx-search
 
 help: ## Show available commands
@@ -53,10 +53,6 @@ publish: publish-db publish-ui ## Apply new tables, then restart the local serve
 test: ## Run the test suite
 	@test -x $(PYTEST) || { echo "Run make setup first"; exit 1; }
 	$(PYTEST)
-
-copy-sqlite: ## Copy data/ledger.sqlite into a Postgres DATABASE_URL
-	@test -x $(PY) || { echo "Run make setup first"; exit 1; }
-	$(PY) scripts/copy_sqlite_to_postgres.py
 
 institutions: ## Linked institutions, status, and last sync
 	@$(SQL) "SELECT institution_name, status, last_synced_at, COALESCE(error, '') AS error FROM items ORDER BY institution_name"

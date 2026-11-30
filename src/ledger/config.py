@@ -16,7 +16,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("API_KEY", "LEDGER_API_KEY"),
     )
     database_url: str = Field(
-        default="sqlite:///./data/ledger.sqlite",
+        default="",
         validation_alias=AliasChoices("DATABASE_URL", "LEDGER_DATABASE_URL"),
     )
     plaid_client_id: str = Field(

@@ -1,4 +1,7 @@
+import os
 from collections.abc import Generator
+from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,11 +10,54 @@ from ledger.config import get_settings
 from ledger.db.engine import reset_engine
 from ledger.providers.factory import reset_provider
 
+_LEDGER_TABLES = (
+    "investment_transactions",
+    "holdings",
+    "transactions",
+    "balance_snapshots",
+    "accounts",
+    "securities",
+    "items",
+    "account_exclusions",
+)
+
+
+def _database_url_from_file(path: Path) -> str:
+    if not path.is_file():
+        return ""
+    for line in path.read_text().splitlines():
+        stripped = line.strip()
+        if stripped.startswith("DATABASE_URL="):
+            return stripped.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def _host(url: str) -> str:
+    return (urlparse(url).hostname or "").lower()
+
+
+def _live_database_hosts() -> set[str]:
+    hosts = set()
+    for raw in (
+        os.environ.get("DATABASE_URL", ""),
+        _database_url_from_file(Path(".env")),
+        _database_url_from_file(Path(".env.local")),
+    ):
+        host = _host(raw)
+        if host:
+            hosts.add(host)
+    return hosts
+
 
 @pytest.fixture
-def api(tmp_path, monkeypatch) -> Generator[TestClient, None, None]:
-    db_path = tmp_path / "ledger.sqlite"
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path}")
+def api(monkeypatch) -> Generator[TestClient, None, None]:
+    test_url = os.environ.get("TEST_DATABASE_URL", "").strip()
+    if not test_url:
+        pytest.fail("TEST_DATABASE_URL is required and must not be the live Neon database")
+    if _host(test_url) in _live_database_hosts():
+        pytest.fail("TEST_DATABASE_URL is required and must not be the live Neon database")
+
+    monkeypatch.setenv("DATABASE_URL", test_url)
     monkeypatch.setenv("API_KEY", "test-key")
     monkeypatch.setenv("PLAID_CLIENT_ID", "")
     monkeypatch.setenv("PLAID_SECRET", "")
@@ -25,6 +71,14 @@ def api(tmp_path, monkeypatch) -> Generator[TestClient, None, None]:
     with TestClient(create_app()) as client:
         yield client
 
+    from sqlalchemy import text
+
+    from ledger.db.engine import get_engine
+
+    with get_engine().begin() as connection:
+        connection.execute(
+            text("TRUNCATE TABLE " + ", ".join(_LEDGER_TABLES) + " RESTART IDENTITY CASCADE")
+        )
     get_settings.cache_clear()
     reset_engine()
     reset_provider()
