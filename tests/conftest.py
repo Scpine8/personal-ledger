@@ -49,13 +49,20 @@ def _live_database_hosts() -> set[str]:
     return hosts
 
 
+def _reject_unsafe_test_database(test_url: str, live_hosts: set[str]) -> str:
+    cleaned = test_url.strip()
+    host = _host(cleaned)
+    if not cleaned or not host or host in live_hosts:
+        pytest.fail("TEST_DATABASE_URL is required and must not be the live Neon database")
+    return cleaned
+
+
 @pytest.fixture
 def api(monkeypatch) -> Generator[TestClient, None, None]:
-    test_url = os.environ.get("TEST_DATABASE_URL", "").strip()
-    if not test_url:
-        pytest.fail("TEST_DATABASE_URL is required and must not be the live Neon database")
-    if _host(test_url) in _live_database_hosts():
-        pytest.fail("TEST_DATABASE_URL is required and must not be the live Neon database")
+    test_url = _reject_unsafe_test_database(
+        os.environ.get("TEST_DATABASE_URL", ""),
+        _live_database_hosts(),
+    )
 
     monkeypatch.setenv("DATABASE_URL", test_url)
     monkeypatch.setenv("API_KEY", "test-key")

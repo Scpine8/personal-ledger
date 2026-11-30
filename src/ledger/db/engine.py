@@ -14,15 +14,21 @@ _SessionLocal: sessionmaker[Session] | None = None
 
 def _normalize_database_url(url: str) -> str:
     """Neon copies a postgresql:// URL. SQLAlchemy needs the psycopg driver named."""
-    if url.startswith("postgres://"):
-        return "postgresql+psycopg://" + url.removeprefix("postgres://")
-    if url.startswith("postgresql://"):
-        return "postgresql+psycopg://" + url.removeprefix("postgresql://")
-    return url
+    stripped = url.strip()
+    lowered = stripped.lower()
+    if lowered.startswith("postgresql+psycopg://"):
+        prefix = "postgresql+psycopg://"
+    elif lowered.startswith("postgres://"):
+        prefix = "postgres://"
+    elif lowered.startswith("postgresql://"):
+        prefix = "postgresql://"
+    else:
+        return stripped
+    return "postgresql+psycopg://" + stripped[len(prefix):]
 
 
 def _require_postgres(url: str) -> str:
-    normalized = _normalize_database_url(url.strip())
+    normalized = _normalize_database_url(url)
     if not normalized.startswith("postgresql+psycopg://"):
         raise RuntimeError("DATABASE_URL must be a Postgres URL")
     return normalized
