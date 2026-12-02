@@ -15,6 +15,11 @@ def test_home_page_is_the_connect_ui(api):
     assert "Actions" in body
     assert ".loader" in body
     assert "confirm-modal" in body
+    assert 'id="sync-modal"' in body
+    assert 'id="sync-progress"' in body
+    assert 'id="sync-close"' in body
+    assert "sync-check" in body
+    assert "openSyncModal" in body
     assert "Last synced" in body
     assert "Institution" in body
     assert 'sortKey === "institution"' in body

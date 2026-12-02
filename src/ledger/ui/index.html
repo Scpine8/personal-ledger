@@ -159,6 +159,39 @@
     .modal h2 { margin: 0 0 8px; font-size: 1.2rem; }
     .modal p { margin: 0 0 16px; color: var(--muted); }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+    .sync-progress {
+      list-style: none;
+      margin: 0 0 16px;
+      padding: 0;
+      display: grid;
+      gap: 12px;
+    }
+    .sync-progress-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+    .sync-progress-row .loader {
+      width: 14px;
+      height: 14px;
+      flex: 0 0 14px;
+    }
+    .sync-check,
+    .sync-fail {
+      display: inline-flex;
+      width: 14px;
+      height: 14px;
+      flex: 0 0 14px;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.9rem;
+      line-height: 1;
+    }
+    .sync-check { color: var(--green); }
+    .sync-fail { color: var(--out); }
+    body.syncing main,
+    body.syncing #confirm-modal { pointer-events: none; }
     @media (max-width: 720px) {
       main { padding: 24px 16px 56px; }
       header { flex-direction: column; align-items: flex-start; gap: 16px; margin-bottom: 24px; }
@@ -205,6 +238,15 @@
       </div>
     </div>
   </div>
+  <div id="sync-modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="sync-title">
+      <h2 id="sync-title">Syncing institutions</h2>
+      <ul id="sync-progress" class="sync-progress"></ul>
+      <div class="modal-actions">
+        <button id="sync-close" class="secondary" type="button" disabled>Close</button>
+      </div>
+    </div>
+  </div>
 
   <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
   <script>
@@ -221,6 +263,9 @@
     const confirmBody = document.querySelector("#confirm-body");
     const confirmOk = document.querySelector("#confirm-ok");
     const confirmCancel = document.querySelector("#confirm-cancel");
+    const syncModal = document.querySelector("#sync-modal");
+    const syncProgress = document.querySelector("#sync-progress");
+    const syncClose = document.querySelector("#sync-close");
 
     const KEY = "ledger.apiKey";
     const EXPIRES = "ledger.sessionExpires";
@@ -462,7 +507,7 @@
       syncAll.type = "button";
       syncAll.className = "secondary";
       syncAll.textContent = "Sync all";
-      syncAll.addEventListener("click", () => syncAllItems(syncAll));
+      syncAll.addEventListener("click", () => syncAllItems());
       tools.appendChild(syncAll);
       accountsEl.replaceChildren(tools, table);
     }
@@ -569,28 +614,87 @@
       renderAccounts();
     }
 
-    async function syncAllItems(button) {
-      const ids = [];
+    function openSyncModal(items) {
+      syncProgress.replaceChildren();
+      const rows = [];
+      for (const item of items) {
+        const row = document.createElement("li");
+        row.className = "sync-progress-row";
+        const name = document.createElement("span");
+        name.textContent = item.name;
+        const mark = document.createElement("span");
+        mark.className = "loader";
+        mark.setAttribute("role", "status");
+        mark.setAttribute("aria-label", "Syncing " + item.name);
+        row.append(name, mark);
+        syncProgress.appendChild(row);
+        rows.push({ id: item.id, name: item.name, mark });
+      }
+      syncClose.disabled = true;
+      document.body.classList.add("syncing");
+      syncModal.hidden = false;
+      return rows;
+    }
+
+    function closeSyncModal() {
+      syncModal.hidden = true;
+      document.body.classList.remove("syncing");
+      syncProgress.replaceChildren();
+      syncClose.disabled = true;
+    }
+
+    function setSyncMark(row, ok, detail) {
+      const mark = document.createElement("span");
+      mark.className = ok ? "sync-check" : "sync-fail";
+      mark.textContent = ok ? "\u2713" : "\u00d7";
+      mark.setAttribute("aria-label", ok ? row.name + " synced" : row.name + " failed");
+      if (detail) mark.title = detail;
+      row.mark.replaceWith(mark);
+      row.mark = mark;
+    }
+
+    async function syncAllItems() {
+      const items = [];
+      const seen = [];
       for (const account of accounts) {
         if (account.status === "closed") continue;
-        if (!ids.includes(account.item_id)) ids.push(account.item_id);
+        if (seen.includes(account.item_id)) continue;
+        seen.push(account.item_id);
+        items.push({
+          id: account.item_id,
+          name: institutionLabel(account) || "Institution",
+        });
       }
-      if (!ids.length) {
+      if (!items.length) {
         setStatus("No open accounts to sync.");
         return;
       }
-      button.disabled = true;
-      setStatus("Syncing " + ids.length + (ids.length === 1 ? " institution…" : " institutions…"));
-      try {
-        for (const id of ids) {
-          await api("/v1/items/" + encodeURIComponent(id) + "/sync", { method: "POST" });
+      const rows = openSyncModal(items);
+      setStatus("Syncing " + items.length + (items.length === 1 ? " institution…" : " institutions…"));
+      let failed = 0;
+      let lastError = "";
+      for (const row of rows) {
+        try {
+          await api("/v1/items/" + encodeURIComponent(row.id) + "/sync", { method: "POST" });
+          setSyncMark(row, true);
+        } catch (err) {
+          failed += 1;
+          lastError = err && err.message ? err.message : "Request failed";
+          setSyncMark(row, false, lastError);
         }
-        setStatus("All accounts synced.");
+      }
+      try {
         await refresh();
       } catch (err) {
-        setStatus(err.message, true);
-        button.disabled = false;
+        lastError = err && err.message ? err.message : lastError;
       }
+      if (failed) {
+        setStatus(failed === 1 ? lastError : failed + " institutions failed to sync.", true);
+      } else {
+        setStatus("All accounts synced.");
+      }
+      syncClose.disabled = false;
+      syncClose.focus();
     }
 
     async function reconnect(account, button) {
@@ -794,6 +898,10 @@
       } catch (err) {
         setStatus(err.message, true);
       }
+    });
+    syncClose.addEventListener("click", () => {
+      if (syncClose.disabled) return;
+      closeSyncModal();
     });
     connectBtn.addEventListener("click", connect);
     document.addEventListener("click", () => {
