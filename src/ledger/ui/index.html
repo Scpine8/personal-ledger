@@ -263,6 +263,10 @@
       return account.subtype || account.type || "";
     }
 
+    function institutionLabel(account) {
+      return account.institution_name || "";
+    }
+
     function balanceValue(account) {
       const value = Number(account.current_balance);
       return Number.isFinite(value) ? value : 0;
@@ -351,6 +355,9 @@
         if (sortKey === "type") {
           return typeLabel(a).localeCompare(typeLabel(b)) * sortDir;
         }
+        if (sortKey === "institution") {
+          return institutionLabel(a).localeCompare(institutionLabel(b)) * sortDir;
+        }
         if (sortKey === "synced") {
           return (syncedValue(a) - syncedValue(b)) * sortDir;
         }
@@ -371,7 +378,7 @@
         if (sortKey === key) sortDir *= -1;
         else {
           sortKey = key;
-          sortDir = key === "type" ? 1 : -1;
+          sortDir = key === "type" || key === "institution" ? 1 : -1;
         }
         renderAccounts();
       });
@@ -395,6 +402,7 @@
       actionHeader.textContent = "Actions";
       head.append(
         nameHeader,
+        sortHeader("Institution", "institution", false),
         sortHeader("Type", "type", false),
         sortHeader("Balance", "balance", true),
         sortHeader("Last synced", "synced", false),
@@ -408,6 +416,8 @@
         const row = document.createElement("tr");
         const name = document.createElement("td");
         name.textContent = account.name;
+        const institution = document.createElement("td");
+        institution.textContent = institutionLabel(account);
         const type = document.createElement("td");
         type.textContent = typeLabel(account);
         const balance = document.createElement("td");
@@ -438,7 +448,7 @@
         const action = document.createElement("td");
         action.className = "action";
         action.appendChild(actionMenu(account, action));
-        row.append(name, type, balance, synced, connection, action);
+        row.append(name, institution, type, balance, synced, connection, action);
         tbody.appendChild(row);
       }
       table.append(thead, tbody);
@@ -798,8 +808,9 @@
         const health = await response.json();
         providerName = health.provider || "unknown";
         providerEl.textContent = providerName === "plaid" ? "Plaid" : "Sample data";
+        hintEl.hidden = providerName === "plaid";
         hintEl.textContent = providerName === "plaid"
-          ? "In Link, continue without a phone number, then search First Platypus Bank. Username user_good, password pass_good. Code, if asked: 1234."
+          ? ""
           : "Plaid keys are empty, so Connect attaches the built-in sample institution.";
         if (!sessionLive()) {
           endSession();

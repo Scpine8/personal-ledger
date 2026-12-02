@@ -16,6 +16,10 @@ def test_home_page_is_the_connect_ui(api):
     assert ".loader" in body
     assert "confirm-modal" in body
     assert "Last synced" in body
+    assert "Institution" in body
+    assert 'sortKey === "institution"' in body
+    assert "user_good" not in body
+    assert "First Platypus Bank" not in body
     assert "Reconnect" in body
     assert "Recent transactions" not in body
     assert "/v1/transactions" not in body
