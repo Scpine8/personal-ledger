@@ -24,16 +24,16 @@
       background: var(--paper);
     }
     main {
-      max-width: 920px;
+      max-width: 1120px;
       margin: 0 auto;
-      padding: 32px 20px 64px;
+      padding: 40px 28px 80px;
     }
     header {
       display: flex;
       justify-content: space-between;
-      gap: 16px;
+      gap: 24px;
       align-items: flex-end;
-      margin-bottom: 24px;
+      margin-bottom: 32px;
     }
     h1 { font-family: Palatino, "Iowan Old Style", Georgia, serif; font-weight: 600; margin: 0; font-size: 2rem; }
     .eyebrow { margin: 0 0 4px; letter-spacing: 0.08em; text-transform: uppercase; font-size: 0.75rem; color: var(--muted); }
@@ -56,10 +56,10 @@
     form {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
+      gap: 16px 20px;
       align-items: end;
-      padding: 14px;
-      margin-bottom: 12px;
+      padding: 20px;
+      margin-bottom: 16px;
     }
     label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; }
     input {
@@ -74,20 +74,21 @@
       font: inherit;
       border: 0;
       border-radius: 8px;
-      padding: 9px 14px;
+      padding: 10px 16px;
       background: var(--green);
       color: var(--green-ink);
       cursor: pointer;
     }
     button.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); }
     button:disabled { opacity: 0.6; cursor: wait; }
-    #status { min-height: 1.4em; color: var(--muted); }
+    #status { min-height: 1.4em; margin: 4px 4px 0; color: var(--muted); }
     #status.bad { color: var(--out); }
-    .toolbar { margin: 18px 0 8px; }
-    #hint { margin: 0 0 18px; color: var(--muted); font-size: 0.92rem; max-width: 62ch; }
-    .accounts { overflow: visible; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    .toolbar { margin: 28px 0 16px; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
+    #hint { margin: 0; color: var(--muted); font-size: 0.92rem; max-width: 62ch; }
+    #hint[hidden] { display: none; }
+    .accounts { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; min-width: 760px; }
+    th, td { text-align: left; padding: 14px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
     th { color: var(--muted); font-size: 0.8rem; font-weight: 600; }
     td.num, th.num { text-align: right; }
     th .sort {
@@ -103,7 +104,7 @@
     th[aria-sort="ascending"] .sort::after { content: " \2191"; }
     th[aria-sort="descending"] .sort::after { content: " \2193"; }
     td.action, th.action { width: 1%; white-space: nowrap; text-align: right; }
-    .table-tools { display: flex; justify-content: flex-end; margin: 0 0 8px; }
+    .table-tools { display: flex; justify-content: flex-end; margin: 0 0 14px; }
     .bad { color: var(--out); }
     .health { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     .empty { color: var(--muted); }
@@ -150,7 +151,7 @@
     .modal-backdrop[hidden] { display: none; }
     .modal {
       width: min(420px, calc(100% - 32px));
-      padding: 18px;
+      padding: 22px;
       background: var(--card);
       border: 1px solid var(--line);
       border-radius: 12px;
@@ -159,7 +160,10 @@
     .modal p { margin: 0 0 16px; color: var(--muted); }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
     @media (max-width: 720px) {
-      header { flex-direction: column; align-items: stretch; }
+      main { padding: 24px 16px 56px; }
+      header { flex-direction: column; align-items: flex-start; gap: 16px; margin-bottom: 24px; }
+      th, td { padding: 12px 12px; }
+      form { padding: 16px; }
     }
   </style>
 </head>
