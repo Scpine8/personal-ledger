@@ -19,6 +19,8 @@ def test_home_page_is_the_connect_ui(api):
     assert 'id="sync-progress"' in body
     assert 'id="sync-close"' in body
     assert "sync-check" in body
+    assert "sync-fail" in body
+    assert "Promise.all" in body
     assert "openSyncModal" in body
     assert "Last synced" in body
     assert "Institution" in body

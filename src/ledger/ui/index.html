@@ -189,7 +189,7 @@
       line-height: 1;
     }
     .sync-check { color: var(--green); }
-    .sync-fail { color: var(--out); }
+    .sync-fail { color: #c62828; font-weight: 700; cursor: help; }
     body.syncing main,
     body.syncing #confirm-modal { pointer-events: none; }
     @media (max-width: 720px) {
@@ -646,9 +646,10 @@
     function setSyncMark(row, ok, detail) {
       const mark = document.createElement("span");
       mark.className = ok ? "sync-check" : "sync-fail";
-      mark.textContent = ok ? "\u2713" : "\u00d7";
+      mark.textContent = ok ? "\u2713" : "\u2715";
       mark.setAttribute("aria-label", ok ? row.name + " synced" : row.name + " failed");
-      if (detail) mark.title = detail;
+      if (!ok) mark.title = detail || "Sync failed";
+      else if (detail) mark.title = detail;
       row.mark.replaceWith(mark);
       row.mark = mark;
     }
@@ -673,16 +674,17 @@
       setStatus("Syncing " + items.length + (items.length === 1 ? " institution…" : " institutions…"));
       let failed = 0;
       let lastError = "";
-      for (const row of rows) {
+      await Promise.all(rows.map(async (row) => {
         try {
           await api("/v1/items/" + encodeURIComponent(row.id) + "/sync", { method: "POST" });
           setSyncMark(row, true);
         } catch (err) {
           failed += 1;
-          lastError = err && err.message ? err.message : "Request failed";
-          setSyncMark(row, false, lastError);
+          const message = err && err.message ? err.message : "Request failed";
+          lastError = message;
+          setSyncMark(row, false, message);
         }
-      }
+      }));
       try {
         await refresh();
       } catch (err) {
