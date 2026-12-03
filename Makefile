@@ -13,7 +13,7 @@ SQL := $(PY) scripts/sql.py
 .DEFAULT_GOAL := help
 
 .PHONY: help setup serve stop restart publish-db publish-ui publish test \
-	institutions accounts net-worth surplus holdings spending monthly recent activity tx-search
+	institutions sync-all accounts net-worth surplus holdings spending monthly recent activity tx-search
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -57,6 +57,9 @@ test: ## Run the test suite
 
 institutions: ## Linked institutions, status, and last sync
 	@$(SQL) "SELECT institution_name, status, last_synced_at, COALESCE(error, '') AS error FROM items ORDER BY institution_name"
+
+sync-all: ## Sync all active institutions (needs CODE= or a live unlock)
+	@$(PY) scripts/sync.py
 
 accounts: ## Accounts with current and available balances
 	@$(SQL) "SELECT i.institution_name AS institution, a.name, a.mask, a.type, a.subtype, round(a.current_balance, 2) AS current_balance, round(a.available_balance, 2) AS available_balance FROM accounts a JOIN items i ON i.id = a.item_id WHERE a.status = 'open' ORDER BY i.institution_name, a.type, a.name"
