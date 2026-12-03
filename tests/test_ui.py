@@ -41,3 +41,8 @@ def test_home_page_is_the_connect_ui(api):
     assert "/v1/items/" in body
     assert "Save the API key" not in body
     assert "dev-local-key" not in body
+    assert "checkSession" in body
+    assert "sessionLive" in body
+    assert "armSessionCheck" in body
+    assert "onSessionTimer" in body
+    assert "setInterval(checkSession" not in body

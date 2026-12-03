@@ -273,10 +273,58 @@
     const LINK_TOKEN = "ledger.linkToken";
     const LINK_INTENT = "ledger.linkIntent";
     const LINK_ITEM = "ledger.linkItemId";
+    const EXPIRED = "The login expired. Enter a new authenticator code.";
     let providerName = "unknown";
     let accounts = [];
     let sortKey = null;
     let sortDir = 1;
+    let sessionCheckTimer = null;
+    let sessionEpoch = 0;
+    let dismissConfirm = null;
+
+    function sessionExpiry(stored) {
+      const expires = Date.parse(stored || "");
+      return Number.isFinite(expires) ? expires : null;
+    }
+
+    function sessionIsLive(apiKey, expiresAt, now) {
+      const expires = sessionExpiry(expiresAt);
+      return Boolean(apiKey) && expires !== null && expires > now;
+    }
+
+    function sessionCheckDelay(expiresAt, now) {
+      const expires = sessionExpiry(expiresAt);
+      if (expires === null) return null;
+      const delay = expires - now;
+      if (delay <= 0) return null;
+      return delay < 1 ? 1 : delay;
+    }
+
+    function sessionCheckPlan(live, signedOut, timerArmed) {
+      if (signedOut) return "ignore";
+      if (live) return timerArmed ? "keep" : "arm";
+      return "end";
+    }
+
+    function loggedOut() {
+      return !sessionForm.hidden && workspace.hidden;
+    }
+
+    function checkSession() {
+      const plan = sessionCheckPlan(sessionLive(), loggedOut(), Boolean(sessionCheckTimer));
+      if (plan === "ignore" || plan === "keep") return;
+      if (plan === "arm") {
+        armSessionCheck();
+        return;
+      }
+      setStatus(EXPIRED, true);
+      endSession();
+    }
+
+    function onSessionTimer() {
+      sessionCheckTimer = null;
+      checkSession();
+    }
 
     function setStatus(message, isError) {
       statusEl.textContent = message;
@@ -334,25 +382,55 @@
     }
 
     function sessionLive() {
-      const key = sessionStorage.getItem(KEY);
-      const expires = Date.parse(sessionStorage.getItem(EXPIRES) || "");
-      return Boolean(key) && Number.isFinite(expires) && expires > Date.now();
+      return sessionIsLive(sessionStorage.getItem(KEY), sessionStorage.getItem(EXPIRES), Date.now());
+    }
+
+    function clearSessionCheck() {
+      if (!sessionCheckTimer) return;
+      clearTimeout(sessionCheckTimer);
+      sessionCheckTimer = null;
+    }
+
+    function armSessionCheck() {
+      clearSessionCheck();
+      const delay = sessionCheckDelay(sessionStorage.getItem(EXPIRES), Date.now());
+      if (delay === null) {
+        if (!loggedOut() && !sessionLive()) {
+          setStatus(EXPIRED, true);
+          endSession();
+        }
+        return;
+      }
+      sessionCheckTimer = setTimeout(onSessionTimer, delay);
     }
 
     function endSession() {
+      const wasOpen = !workspace.hidden;
+      sessionEpoch += 1;
+      clearSessionCheck();
       sessionStorage.removeItem(KEY);
       sessionStorage.removeItem(EXPIRES);
       workspace.hidden = true;
       sessionForm.hidden = false;
+      if (dismissConfirm) dismissConfirm();
+      closeSyncModal();
       accounts = [];
       accountsEl.replaceChildren();
+      if (wasOpen) codeInput.focus();
     }
 
     function beginSession(token, expiresAt) {
       sessionStorage.setItem(KEY, token);
       sessionStorage.setItem(EXPIRES, expiresAt);
+      if (!sessionLive()) {
+        endSession();
+        setStatus(EXPIRED, true);
+        return false;
+      }
       sessionForm.hidden = true;
       workspace.hidden = false;
+      armSessionCheck();
+      return !workspace.hidden;
     }
 
     function clientUserId() {
@@ -387,8 +465,9 @@
         }
       }
       if (response.status === 401) {
+        if (!loggedOut()) setStatus(EXPIRED, true);
         endSession();
-        throw new Error("The login expired. Enter a new authenticator code.");
+        throw new Error(EXPIRED);
       }
       if (!response.ok) {
         const detail = body && body.detail ? body.detail : response.statusText;
@@ -561,11 +640,13 @@
     }
 
     function askConfirm(title, body) {
+      if (dismissConfirm) dismissConfirm();
       return new Promise((resolve) => {
         confirmTitle.textContent = title;
         confirmBody.textContent = body;
         confirmModal.hidden = false;
         function finish(accepted) {
+          if (dismissConfirm === cancel) dismissConfirm = null;
           confirmModal.hidden = true;
           confirmOk.removeEventListener("click", onOk);
           confirmCancel.removeEventListener("click", onCancel);
@@ -573,6 +654,8 @@
         }
         function onOk() { finish(true); }
         function onCancel() { finish(false); }
+        function cancel() { finish(false); }
+        dismissConfirm = cancel;
         confirmOk.addEventListener("click", onOk);
         confirmCancel.addEventListener("click", onCancel);
       });
@@ -607,10 +690,13 @@
     async function refresh() {
       try {
         await api("/v1/items/health", { method: "POST" });
-      } catch (_err) {
-        // The account list still shows the last connection state we saved.
+      } catch (err) {
+        if (!sessionLive()) throw err;
       }
-      accounts = await api("/v1/accounts");
+      if (!sessionLive()) return;
+      const rows = await api("/v1/accounts");
+      if (!sessionLive()) return;
+      accounts = rows;
       renderAccounts();
     }
 
@@ -670,6 +756,7 @@
         setStatus("No open accounts to sync.");
         return;
       }
+      const epoch = sessionEpoch;
       const rows = openSyncModal(items);
       setStatus("Syncing " + items.length + (items.length === 1 ? " institution…" : " institutions…"));
       let failed = 0;
@@ -677,19 +764,24 @@
       await Promise.all(rows.map(async (row) => {
         try {
           await api("/v1/items/" + encodeURIComponent(row.id) + "/sync", { method: "POST" });
+          if (epoch !== sessionEpoch) return;
           setSyncMark(row, true);
         } catch (err) {
+          if (epoch !== sessionEpoch) return;
           failed += 1;
           const message = err && err.message ? err.message : "Request failed";
           lastError = message;
           setSyncMark(row, false, message);
         }
       }));
+      if (epoch !== sessionEpoch) return;
       try {
         await refresh();
       } catch (err) {
+        if (epoch !== sessionEpoch) return;
         lastError = err && err.message ? err.message : lastError;
       }
+      if (epoch !== sessionEpoch) return;
       if (failed) {
         setStatus(failed === 1 ? lastError : failed + " institutions failed to sync.", true);
       } else {
@@ -894,8 +986,9 @@
           throw new Error(typeof detail === "string" ? detail : "The code was not accepted.");
         }
         codeInput.value = "";
-        beginSession(body.api_key, body.expires_at);
+        if (!beginSession(body.api_key, body.expires_at)) return;
         await refresh();
+        if (!sessionLive()) return;
         setStatus("Unlocked for 15 minutes.");
       } catch (err) {
         setStatus(err.message, true);
@@ -915,6 +1008,10 @@
     window.addEventListener("scroll", () => {
       document.querySelectorAll(".menu-list").forEach((menu) => { menu.hidden = true; });
     }, true);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) checkSession();
+    });
+    window.addEventListener("focus", checkSession);
 
     async function start() {
       try {
@@ -931,11 +1028,13 @@
           setStatus("Enter the code from your authenticator app.");
           return;
         }
-        beginSession(sessionStorage.getItem(KEY), sessionStorage.getItem(EXPIRES));
+        if (!beginSession(sessionStorage.getItem(KEY), sessionStorage.getItem(EXPIRES))) return;
         if (await resumeOAuth()) return;
         await refresh();
+        if (!sessionLive()) return;
         setStatus("");
       } catch (_err) {
+        if (!sessionLive() && loggedOut()) return;
         providerEl.textContent = "Offline";
         setStatus("The ledger server did not respond.", true);
       }
