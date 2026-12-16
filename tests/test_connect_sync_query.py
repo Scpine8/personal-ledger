@@ -226,3 +226,62 @@ def test_closing_the_last_account_stops_provider_sync(api, auth):
     synced = api.post(f"/v1/items/{connected['item']['id']}/sync", headers=auth)
     assert synced.status_code == 200
     assert "get_accounts" not in finance.calls
+
+
+def test_net_worth_with_stock_plan_uses_vested_rsu_balance(api, auth):
+    from decimal import Decimal
+    from sqlalchemy import select
+    from ledger.db.engine import session_scope
+    from ledger.db.models import Account, Holding, Security
+    from ledger.services.ids import new_id
+
+    # Connect to populate base items
+    connected = _connect(api, auth)
+    item_id = connected["item"]["id"]
+
+    # Get one existing security
+    with session_scope() as session:
+        security = session.scalars(select(Security).limit(1)).first()
+        assert security is not None
+
+        # Create a stock plan account
+        stock_plan_account = Account(
+            id=new_id(),
+            item_id=item_id,
+            provider="mock",
+            provider_account_id="acc-stock-plan-mock",
+            name="E*TRADE Stock Plan",
+            type="investment",
+            subtype="stock plan",
+            current_balance=Decimal("25000.00"),
+            available_balance=Decimal("25000.00"),
+            status="open",
+        )
+        session.add(stock_plan_account)
+        session.flush()
+
+        # Create a holding for this stock plan account representing total potential value
+        holding = Holding(
+            id=new_id(),
+            account_id=stock_plan_account.id,
+            security_id=security.id,
+            quantity=Decimal("100"),
+            institution_price=Decimal("1000.00"),
+            institution_value=Decimal("100000.00"), # High total potential value
+            cost_basis=Decimal("80000.00"),
+        )
+        session.add(holding)
+
+    # Now verify via summary endpoint
+    summary = api.get("/v1/summary", headers=auth).json()
+
+    # Normally, investments would be:
+    # 3700 (base holdings) + 100000 (stock plan holdings) = 103700
+    # But with our fix, investments must use stock plan account's current_balance (25000) instead:
+    # 3700 + 25000 = 28700
+    assert pytest.approx(summary["investments"], rel=1e-6) == 28700
+
+    # Net worth must also be calculated using 28700 for investments
+    expected_net_worth = summary["cash"] + 28700 - summary["liabilities"]
+    assert pytest.approx(summary["net_worth"], rel=1e-6) == expected_net_worth
+

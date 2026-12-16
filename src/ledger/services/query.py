@@ -186,6 +186,8 @@ def summarize(session: Session, item_id: str | None = None) -> dict:
     holding_by_account: dict[str, Decimal] = {}
     investments = Decimal("0")
     for holding in holdings:
+        if holding.account.subtype == "stock plan":
+            continue
         value = holding.institution_value or Decimal("0")
         investments += value
         holding_by_account[holding.account_id] = (
