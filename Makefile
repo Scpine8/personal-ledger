@@ -13,7 +13,8 @@ SQL := $(PY) scripts/sql.py
 .DEFAULT_GOAL := help
 
 .PHONY: help setup serve stop restart publish-db publish-ui publish test \
-	institutions sync-all accounts net-worth surplus holdings spending monthly recent activity tx-search
+	institutions sync-all accounts net-worth surplus holdings spending monthly recent activity tx-search \
+	amex-credits
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -88,3 +89,6 @@ activity: ## Latest 40 investment transactions
 tx-search: ## Find cash transactions. Usage: make tx-search Q=uber
 	@if [ -z "$$Q" ]; then echo "usage: make tx-search Q=uber"; exit 1; fi
 	@LEDGER_SQL_Q="%$$Q%" $(SQL) --bind q LEDGER_SQL_Q "SELECT t.posted_on, a.name AS account, COALESCE(t.merchant_name, t.name) AS description, round(t.amount, 2) AS amount, t.category_primary FROM transactions t JOIN accounts a ON a.id = t.account_id AND a.status = 'open' WHERE t.name ILIKE :q OR COALESCE(t.merchant_name, '') ILIKE :q ORDER BY t.posted_on DESC LIMIT 50"
+
+amex-credits: ## Sync Amex and report Gold and Platinum statement credits. Usage: CODE=123456 make amex-credits
+	@$(PY) scripts/amex_credits.py $(if $(YEAR),--year $(YEAR),) $(if $(NO_SYNC),--no-sync,)
