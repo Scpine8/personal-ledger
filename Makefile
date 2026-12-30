@@ -14,7 +14,7 @@ SQL := $(PY) scripts/sql.py
 
 .PHONY: help setup serve stop restart publish-db publish-ui publish test \
 	institutions sync-all accounts net-worth surplus holdings spending monthly recent activity tx-search \
-	amex-credits
+	amex-credits cash-flow
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -92,3 +92,6 @@ tx-search: ## Find cash transactions. Usage: make tx-search Q=uber
 
 amex-credits: ## Sync Amex and report Gold and Platinum statement credits. Usage: CODE=123456 make amex-credits
 	@$(PY) scripts/amex_credits.py $(if $(YEAR),--year $(YEAR),) $(if $(NO_SYNC),--no-sync,)
+
+cash-flow: ## Current-month money in, money out, and net. Usage: CODE=123456 make cash-flow [MONTH=2026-11]
+	@$(PY) scripts/cash_flow.py $(if $(MONTH),--month $(MONTH),)
