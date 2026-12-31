@@ -22,6 +22,9 @@ def test_home_page_is_the_connect_ui(api):
     assert "sync-fail" in body
     assert "Promise.all" in body
     assert "openSyncModal" in body
+    assert "error_code" in body
+    assert "error_message" in body
+    assert "showSyncError" in body
     assert "Last synced" in body
     assert "Institution" in body
     assert 'sortKey === "institution"' in body

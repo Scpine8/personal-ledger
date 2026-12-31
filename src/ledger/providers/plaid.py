@@ -23,6 +23,7 @@ from plaid.model.products import Products
 from plaid.model.transactions_sync_request import TransactionsSyncRequest
 
 from ledger.config import Settings
+from ledger.providers.errors import parse_error_fields, provider_error_from_exception
 from ledger.providers.types import (
     AccountSnapshot,
     CashTxn,
@@ -173,9 +174,14 @@ class PlaidProvider:
         return Institution(institution_id=institution_id, name=name)
 
     def get_accounts(self, access_token: str) -> list[AccountSnapshot]:
-        response = _as_dict(
-            self._client.accounts_balance_get(AccountsBalanceGetRequest(access_token=access_token))
-        )
+        try:
+            response = _as_dict(
+                self._client.accounts_balance_get(
+                    AccountsBalanceGetRequest(access_token=access_token)
+                )
+            )
+        except ApiException as exc:
+            raise provider_error_from_exception(exc) from exc
         accounts: list[AccountSnapshot] = []
         for raw in response.get("accounts") or []:
             balances = raw.get("balances") or {}
@@ -208,7 +214,7 @@ class PlaidProvider:
         except ApiException as exc:
             if "PRODUCT_NOT_READY" in str(exc.body if hasattr(exc, "body") else exc):
                 return TransactionDelta(next_cursor=cursor or "", has_more=False)
-            raise
+            raise provider_error_from_exception(exc) from exc
         return TransactionDelta(
             added=[_cash_txn(row) for row in response.get("added") or []],
             modified=[_cash_txn(row) for row in response.get("modified") or []],
@@ -272,27 +278,17 @@ class PlaidProvider:
 
 
 def _plaid_error_text(error: Any) -> str:
-    body = error
     if isinstance(error, ApiException):
-        raw = getattr(error, "body", None)
-        if isinstance(raw, str):
-            try:
-                import json
-
-                body = json.loads(raw)
-            except json.JSONDecodeError:
-                body = raw
-        else:
-            body = raw or str(error)
-    if isinstance(body, dict):
-        nested = body.get("error") if isinstance(body.get("error"), dict) else body
-        code = str(nested.get("error_code") or "").strip()
-        message = str(nested.get("error_message") or "").strip()
-        if code and message:
-            return f"{code}: {message}"
-        if code or message:
-            return code or message
-    text = str(body)
+        parsed = provider_error_from_exception(error)
+        if parsed.error_code or parsed.error_message:
+            return parsed.summary()[:300]
+        error = getattr(error, "body", None) or error
+    code, message = parse_error_fields(error)
+    if code and message:
+        return f"{code}: {message}"
+    if code or message:
+        return code or message
+    text = str(error)
     return text[:300]
 
 

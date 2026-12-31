@@ -78,6 +78,28 @@ def test_connect_persists_and_query_round_trip(api, auth):
     assert pytest.approx(summary["net_worth"], rel=1e-6) == 7369.15
 
 
+def test_sync_route_returns_only_error_code_and_message(api, auth, monkeypatch):
+    connected = _connect(api, auth)
+    item_id = connected["item"]["id"]
+
+    from ledger.providers.errors import ProviderError
+    from ledger.providers.mock import MockProvider
+
+    def fail_accounts(self, access_token: str):
+        raise ProviderError(
+            "ITEM_LOGIN_REQUIRED",
+            "the login details of this item have changed",
+        )
+
+    monkeypatch.setattr(MockProvider, "get_accounts", fail_accounts)
+    response = api.post(f"/v1/items/{item_id}/sync", headers=auth)
+    assert response.status_code == 502
+    assert response.json()["detail"] == {
+        "error_code": "ITEM_LOGIN_REQUIRED",
+        "error_message": "the login details of this item have changed",
+    }
+
+
 def test_resync_is_idempotent_for_holdings_and_transactions(api, auth):
     connected = _connect(api, auth)
     item_id = connected["item"]["id"]

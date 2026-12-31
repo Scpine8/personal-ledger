@@ -147,6 +147,64 @@ def test_sync_script_runs_items_in_parallel(api, auth, monkeypatch, capsys):
     assert lines[-1] == "All accounts synced."
 
 
+def test_sync_script_surfaces_plaid_error_code_and_message_after_all_finish(
+    api, auth, monkeypatch, capsys
+):
+    api.post("/v1/items", headers=auth, json={})
+
+    from ledger.db.engine import session_scope
+    from ledger.db.models import Item
+    from ledger.providers.mock import MockProvider
+    from scripts import sync as sync_script
+
+    with session_scope() as db:
+        db.add(
+            Item(
+                id="item-login-required",
+                provider="mock",
+                provider_item_id="mock-item-login",
+                access_token="access-login",
+                institution_name="E*TRADE from Morgan Stanley",
+                status="active",
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            )
+        )
+
+    class LoginRequiredError(Exception):
+        def __init__(self) -> None:
+            self.body = (
+                '{"error_type":"ITEM_ERROR","error_code":"ITEM_LOGIN_REQUIRED",'
+                '"error_message":"the login details of this item have changed",'
+                '"request_id":"req-should-not-print"}'
+            )
+            super().__init__(
+                "(400) Reason: Bad Request HTTP response headers: secret-header "
+                f"HTTP response body: {self.body}"
+            )
+
+    class PartialFailProvider(MockProvider):
+        def get_accounts(self, access_token: str):
+            if access_token == "access-login":
+                raise LoginRequiredError()
+            return super().get_accounts(access_token)
+
+    monkeypatch.setattr(sync_script, "get_provider", lambda: PartialFailProvider())
+    monkeypatch.delenv("CODE", raising=False)
+
+    assert sync_script.main() == 1
+    captured = capsys.readouterr()
+    assert "\u2713 First Platypus Bank finished syncing (3 accounts," in captured.out
+    assert "ITEM_LOGIN_REQUIRED" not in captured.out
+    assert captured.err.splitlines()[0] == "Sync errors:"
+    assert "\u2715 E*TRADE from Morgan Stanley" in captured.err
+    assert "error_code: ITEM_LOGIN_REQUIRED" in captured.err
+    assert "error_message: the login details of this item have changed" in captured.err
+    assert "req-should-not-print" not in captured.err
+    assert "HTTP response" not in captured.err
+    assert "secret-header" not in captured.err
+
+
 def test_sync_script_continues_on_item_error_and_redacts_urls(api, auth, monkeypatch, capsys):
     first = api.post("/v1/items", headers=auth, json={}).json()["item"]
 
@@ -182,8 +240,10 @@ def test_sync_script_continues_on_item_error_and_redacts_urls(api, auth, monkeyp
     captured = capsys.readouterr()
     assert "Syncing 2 institutions (3 accounts):" in captured.out
     assert "\u2713 First Platypus Bank finished syncing (3 accounts," in captured.out
-    assert "\u2715 Failing Bank failed to sync: boom at postgresql://…" in captured.err
-    assert "1 institution failed to sync: boom at postgresql://…" in captured.err
+    assert "failed to sync" not in captured.out
+    assert captured.err.splitlines()[0] == "Sync errors:"
+    assert "\u2715 Failing Bank" in captured.err
+    assert "error_message: boom at postgresql://…" in captured.err
     assert "user:secret" not in captured.err
 
     items = {item["id"]: item for item in api.get("/v1/items", headers=auth).json()}

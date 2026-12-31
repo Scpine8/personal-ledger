@@ -81,7 +81,7 @@
     }
     button.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); }
     button:disabled { opacity: 0.6; cursor: wait; }
-    #status { min-height: 1.4em; margin: 4px 4px 0; color: var(--muted); }
+    #status { min-height: 1.4em; margin: 4px 4px 0; color: var(--muted); white-space: pre-wrap; }
     #status.bad { color: var(--out); }
     .toolbar { margin: 28px 0 16px; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
     #hint { margin: 0; color: var(--muted); font-size: 0.92rem; max-width: 62ch; }
@@ -169,8 +169,13 @@
     .sync-progress-row {
       display: flex;
       justify-content: space-between;
-      align-items: center;
+      align-items: flex-start;
       gap: 16px;
+    }
+    .sync-progress-main {
+      display: grid;
+      gap: 4px;
+      min-width: 0;
     }
     .sync-progress-row .loader {
       width: 14px;
@@ -190,6 +195,12 @@
     }
     .sync-check { color: var(--green); }
     .sync-fail { color: #c62828; font-weight: 700; cursor: help; }
+    .sync-error {
+      margin: 4px 0 0;
+      color: #c62828;
+      font-size: 0.85rem;
+      white-space: pre-wrap;
+    }
     body.syncing main,
     body.syncing #confirm-modal { pointer-events: none; }
     @media (max-width: 720px) {
@@ -471,7 +482,12 @@
       }
       if (!response.ok) {
         const detail = body && body.detail ? body.detail : response.statusText;
-        throw new Error(typeof detail === "string" ? detail : "Request failed");
+        const error = new Error(formatApiError(detail));
+        if (detail && typeof detail === "object") {
+          error.error_code = detail.error_code || "";
+          error.error_message = detail.error_message || "";
+        }
+        throw error;
       }
       return body;
     }
@@ -706,15 +722,18 @@
       for (const item of items) {
         const row = document.createElement("li");
         row.className = "sync-progress-row";
+        const main = document.createElement("div");
+        main.className = "sync-progress-main";
         const name = document.createElement("span");
         name.textContent = item.name;
         const mark = document.createElement("span");
         mark.className = "loader";
         mark.setAttribute("role", "status");
         mark.setAttribute("aria-label", "Syncing " + item.name);
-        row.append(name, mark);
+        main.append(name);
+        row.append(main, mark);
         syncProgress.appendChild(row);
-        rows.push({ id: item.id, name: item.name, mark });
+        rows.push({ id: item.id, name: item.name, mark, main });
       }
       syncClose.disabled = true;
       document.body.classList.add("syncing");
@@ -729,6 +748,27 @@
       syncClose.disabled = true;
     }
 
+    function formatApiError(detail) {
+      if (typeof detail === "string" && detail) return detail;
+      if (detail && typeof detail === "object") {
+        const code = detail.error_code || "";
+        const message = detail.error_message || "";
+        if (code && message) return code + ": " + message;
+        return code || message || "Request failed";
+      }
+      return "Request failed";
+    }
+
+    function syncErrorText(err) {
+      const code = err && err.error_code ? err.error_code : "";
+      const message = err && err.error_message ? err.error_message : (err && err.message ? err.message : "Request failed");
+      if (code && message && message.indexOf(code) !== 0) {
+        return "error_code: " + code + "\nerror_message: " + message;
+      }
+      if (code) return "error_code: " + code + "\nerror_message: " + message;
+      return "error_message: " + message;
+    }
+
     function setSyncMark(row, ok, detail) {
       const mark = document.createElement("span");
       mark.className = ok ? "sync-check" : "sync-fail";
@@ -738,6 +778,13 @@
       else if (detail) mark.title = detail;
       row.mark.replaceWith(mark);
       row.mark = mark;
+    }
+
+    function showSyncError(row, err) {
+      const detail = document.createElement("p");
+      detail.className = "sync-error";
+      detail.textContent = syncErrorText(err);
+      row.main.appendChild(detail);
     }
 
     async function syncAllItems() {
@@ -759,8 +806,7 @@
       const epoch = sessionEpoch;
       const rows = openSyncModal(items);
       setStatus("Syncing " + items.length + (items.length === 1 ? " institution…" : " institutions…"));
-      let failed = 0;
-      let lastError = "";
+      const failures = [];
       await Promise.all(rows.map(async (row) => {
         try {
           await api("/v1/items/" + encodeURIComponent(row.id) + "/sync", { method: "POST" });
@@ -768,22 +814,36 @@
           setSyncMark(row, true);
         } catch (err) {
           if (epoch !== sessionEpoch) return;
-          failed += 1;
-          const message = err && err.message ? err.message : "Request failed";
-          lastError = message;
-          setSyncMark(row, false, message);
+          failures.push({ row, err });
         }
       }));
       if (epoch !== sessionEpoch) return;
+      failures.forEach((failure) => {
+        const message = failure.err && failure.err.message ? failure.err.message : "Request failed";
+        setSyncMark(failure.row, false, message);
+        showSyncError(failure.row, failure.err);
+      });
       try {
         await refresh();
       } catch (err) {
         if (epoch !== sessionEpoch) return;
-        lastError = err && err.message ? err.message : lastError;
+        if (!failures.length) {
+          setStatus(err && err.message ? err.message : "Request failed", true);
+          syncClose.disabled = false;
+          syncClose.focus();
+          return;
+        }
       }
       if (epoch !== sessionEpoch) return;
-      if (failed) {
-        setStatus(failed === 1 ? lastError : failed + " institutions failed to sync.", true);
+      if (failures.length) {
+        const lines = failures.map((failure) => {
+          const code = failure.err && failure.err.error_code ? failure.err.error_code : "";
+          const message = failure.err && failure.err.error_message
+            ? failure.err.error_message
+            : (failure.err && failure.err.message ? failure.err.message : "Request failed");
+          return failure.row.name + ": " + (code ? code + " — " + message : message);
+        });
+        setStatus(lines.join("\n"), true);
       } else {
         setStatus("All accounts synced.");
       }

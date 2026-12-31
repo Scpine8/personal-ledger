@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from ledger.api.deps import db_session, provider, require_api_key
 from ledger.providers.base import FinanceProvider
+from ledger.providers.errors import provider_error_from_exception
 from ledger.schemas import (
     ConnectItemResponse,
     ItemOut,
@@ -65,11 +66,15 @@ def post_sync(
     try:
         result = sync_item(session, finance, item)
     except Exception as exc:  # noqa: BLE001 — persist the failure on the item
+        parsed = provider_error_from_exception(exc)
         item.status = "error"
-        item.error = str(exc)
+        item.error = parsed.summary()
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Sync failed: {exc}",
+            detail={
+                "error_code": parsed.error_code,
+                "error_message": parsed.error_message,
+            },
         ) from exc
     return ConnectItemResponse(
         item=ItemOut.model_validate(item),

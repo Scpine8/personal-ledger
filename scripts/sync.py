@@ -20,6 +20,7 @@ from ledger.config import get_settings
 from ledger.db.engine import init_db, reader_session_scope, reset_engine, session_scope
 from ledger.db.models import Account, Item
 from ledger.providers.base import FinanceProvider
+from ledger.providers.errors import ProviderError, provider_error_from_exception
 from ledger.providers.factory import get_provider, reset_provider
 from ledger.services.auth import (
     AuthenticatorNotEnrolled,
@@ -40,6 +41,13 @@ class _SyncTarget:
     item_id: str
     label: str
     account_labels: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _SyncFailure:
+    label: str
+    error_code: str
+    error_message: str
 
 
 def _safe(message: str) -> str:
@@ -129,16 +137,17 @@ def _sync_one(target: _SyncTarget, finance: FinanceProvider) -> SyncResult:
                 return SyncResult(target.item_id, 0, 0, 0, 0, 0)
             return sync_item(db, finance, item)
     except Exception as exc:
-        message = _safe(str(exc.__cause__ or exc))
+        parsed = provider_error_from_exception(exc)
+        parsed = ProviderError(_safe(parsed.error_code), _safe(parsed.error_message))
         try:
             with reader_session_scope() as err_db:
                 failed_item = err_db.get(Item, target.item_id)
                 if failed_item is not None:
                     failed_item.status = "error"
-                    failed_item.error = message
+                    failed_item.error = parsed.summary()
         except Exception:  # noqa: BLE001 — best-effort error persistence
             pass
-        raise RuntimeError(message) from exc
+        raise parsed from exc
 
 
 def main() -> int:
@@ -165,8 +174,7 @@ def main() -> int:
     _print_fetching(targets)
 
     finance = get_provider()
-    failed = 0
-    last_error = ""
+    failures: list[_SyncFailure] = []
     workers = min(len(targets), _MAX_WORKERS)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -175,10 +183,15 @@ def main() -> int:
             target = futures[future]
             try:
                 result = future.result()
-            except Exception as exc:  # noqa: BLE001 — report per-item error and continue
-                failed += 1
-                last_error = str(exc)
-                print(f"\u2715 {target.label} failed to sync: {last_error}", file=sys.stderr, flush=True)
+            except Exception as exc:  # noqa: BLE001 — collect per-item error and continue
+                parsed = provider_error_from_exception(exc)
+                failures.append(
+                    _SyncFailure(
+                        label=target.label,
+                        error_code=_safe(parsed.error_code),
+                        error_message=_safe(parsed.error_message),
+                    )
+                )
                 continue
 
             print(
@@ -191,11 +204,14 @@ def main() -> int:
                 flush=True,
             )
 
-    if failed == 1:
-        print(f"1 institution failed to sync: {last_error}", file=sys.stderr, flush=True)
-        return 1
-    if failed > 1:
-        print(f"{failed} institutions failed to sync.", file=sys.stderr, flush=True)
+    if failures:
+        failures.sort(key=lambda failure: failure.label.lower())
+        print("Sync errors:", file=sys.stderr, flush=True)
+        for failure in failures:
+            print(f"\u2715 {failure.label}", file=sys.stderr, flush=True)
+            if failure.error_code:
+                print(f"  error_code: {failure.error_code}", file=sys.stderr, flush=True)
+            print(f"  error_message: {failure.error_message}", file=sys.stderr, flush=True)
         return 1
 
     print("All accounts synced.", flush=True)
